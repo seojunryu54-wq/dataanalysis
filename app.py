@@ -1,1048 +1,506 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Production Quality Control Dashboard</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        darkbg: '#0F172A',
-                        cardbg: '#1E293B',
-                        sidebarbg: '#090D16',
-                        accent: '#3B82F6'
-                    }
-                }
-            }
-        }
-    </script>
-</head>
-<body class="bg-darkbg text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row">
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+from scipy.stats import norm
 
-    <div class="md:hidden bg-sidebarbg p-4 flex justify-between items-center border-b border-slate-800">
-        <span class="font-bold text-lg"><i class="fa-solid fa-chart-line text-blue-500 mr-2"></i> Quality Dashboard</span>
-        <button id="mobile-menu-btn" class="text-slate-300 focus:outline-none">
-            <i class="fa-solid fa-bars text-xl"></i>
-        </button>
-    </div>
+# ---------------------------------------------------------
+# 0. Page Configuration & Helper Functions
+# ---------------------------------------------------------
+st.set_page_config(
+    page_title="Production Quality Control Dashboard",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-    <aside id="sidebar" class="w-full md:w-80 bg-sidebarbg border-r border-slate-800 flex flex-col p-4 space-y-6 hidden md:flex shrink-0">
-        <div class="hidden md:flex items-center space-x-3 px-2">
-            <div class="bg-blue-600 p-2 rounded-lg text-white">
-                <i class="fa-solid fa-industry text-xl"></i>
-            </div>
-            <div>
-                <h1 class="font-bold text-base leading-tight">Quality Dashboard</h1>
-                <p class="text-xs text-slate-400">Production Control System</p>
-            </div>
-        </div>
+def apply_dark_theme(fig):
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#FFFFFF", size=12),
+        legend=dict(font=dict(color="#FFFFFF"))
+    )
+    return fig
 
-        <div class="bg-cardbg p-4 rounded-xl border border-slate-700/50 space-y-3 shadow-sm">
-            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Upload Production Data</label>
-            <label class="flex flex-col items-center justify-center border-2 border-dashed border-slate-600 rounded-lg p-4 cursor-pointer hover:border-blue-500 transition">
-                <i class="fa-solid fa-cloud-arrow-up text-2xl text-blue-400 mb-1"></i>
-                <span class="text-xs text-slate-300 text-center font-medium">CSV, XLSX or XLS</span>
-                <input type="file" id="file-uploader" accept=".csv, .xlsx, .xls" class="hidden">
-            </label>
-            <div id="upload-status" class="text-xs text-emerald-400 font-medium hidden flex items-center">
-                <i class="fa-solid fa-circle-check mr-1.5"></i> <span id="record-count-text">Loaded successfully!</span>
-            </div>
-        </div>
+def guess_column(df_cols, keywords):
+    for kw in keywords:
+        for col in df_cols:
+            col_clean = str(col).lower().replace("_", "").replace(" ", "").replace("-", "")
+            if kw.lower() in col_clean:
+                return col
+    return None
 
-        <div id="mapping-container" class="space-y-3 opacity-50 pointer-events-none transition">
-            <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 px-1">Column Mapping Settings</div>
-            <div class="bg-cardbg p-3 rounded-xl border border-slate-700/50 space-y-2.5 text-xs">
-                <div>
-                    <label class="block text-slate-400 mb-1">Unit / Serial No.</label>
-                    <select id="map-unit" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Timestamp</label>
-                    <select id="map-ts" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Station Column</label>
-                    <select id="map-stn" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Result Status Column</label>
-                    <select id="map-res" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Failure Reason Column</label>
-                    <select id="map-fail" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Test Duration Column</label>
-                    <select id="map-time" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-                <div>
-                    <label class="block text-slate-400 mb-1">Retry Count Column</label>
-                    <select id="map-retry" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-slate-200 focus:outline-none focus:border-blue-500"></select>
-                </div>
-            </div>
-        </div>
+if "active_category" not in st.session_state:
+    st.session_state["active_category"] = "1. Production Yield Dashboard"
+if "active_param" not in st.session_state:
+    st.session_state["active_param"] = None
 
-        <div class="space-y-1 pt-2 border-t border-slate-800">
-            <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 px-1 mb-2">Navigation</div>
+# ---------------------------------------------------------
+# 1. Sidebar - File Upload & Column Mapping
+# ---------------------------------------------------------
+st.sidebar.title("Quality Dashboard")
+
+uploaded_file = st.sidebar.file_uploader(
+    "Upload Production Data (CSV, XLSX)", 
+    type=["csv", "xlsx", "xls"]
+)
+
+if uploaded_file is None:
+    st.title("Production Quality Control Dashboard")
+    st.info("Please upload a CSV or XLSX file using the sidebar menu on the left to start.")
+else:
+    try:
+        if uploaded_file.name.endswith('.csv'):
+            df = pd.read_csv(uploaded_file)
+        else:
+            xl = pd.ExcelFile(uploaded_file)
+            sheet_name = "ProductionData" if "ProductionData" in xl.sheet_names else xl.sheet_names[0]
+            df = pd.read_excel(uploaded_file, sheet_name=sheet_name)
+        st.sidebar.success(f"Loaded {len(df):,} records successfully!")
+    except Exception as e:
+        st.error(f"Failed to load file: {e}")
+        st.stop()
+
+    cols = list(df.columns)
+    st.sidebar.markdown("---")
+
+    with st.sidebar.expander("Column Mapping Settings", expanded=False):
+        default_unit = guess_column(cols, ["serial", "sn", "unit", "meter", "barcode", "id"])
+        default_ts = guess_column(cols, ["time", "date", "timestamp"])
+        default_stn = guess_column(cols, ["station", "ate", "line", "tester", "stn"])
+        default_res = guess_column(cols, ["result", "status", "pass", "judge", "outcome"])
+        default_fail = guess_column(cols, ["fail", "reason", "symptom", "error", "item", "failed"])
+        default_time = guess_column(cols, ["duration", "testtime", "sec", "time_sec", "elapsed"])
+        default_retry = guess_column(cols, ["retry", "attempt", "try", "count"])
+
+        col_unit = st.selectbox("Unit / Serial No. Column", [None] + cols, index=(cols.index(default_unit) + 1) if default_unit in cols else 0, key="map_unit")
+        col_ts = st.selectbox("Timestamp Column", [None] + cols, index=(cols.index(default_ts) + 1) if default_ts in cols else 0, key="map_ts")
+        col_stn = st.selectbox("Station Column", [None] + cols, index=(cols.index(default_stn) + 1) if default_stn in cols else (1 if len(cols) > 0 else 0), key="map_stn")
+        col_res = st.selectbox("Result Status Column", [None] + cols, index=(cols.index(default_res) + 1) if default_res in cols else (2 if len(cols) > 1 else 0), key="map_res")
+        col_fail = st.selectbox("Failure Reason Column", [None] + cols, index=(cols.index(default_fail) + 1) if default_fail in cols else 0, key="map_fail")
+        col_ttime = st.selectbox("Test Duration Column", [None] + cols, index=(cols.index(default_time) + 1) if default_time in cols else 0, key="map_time")
+        col_retry = st.selectbox("Retry Count Column", [None] + cols, index=(cols.index(default_retry) + 1) if default_retry in cols else 0, key="map_retry")
+
+    all_numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+    exclude_keywords = ["station", "stn", "ate", "id", "index", "serial", "retry", "attempt", "unnamed"]
+    clean_param_cols = [c for c in all_numeric_cols if not any(kw in str(c).lower() for kw in exclude_keywords)]
+    if not clean_param_cols:
+        clean_param_cols = all_numeric_cols
+
+    if st.session_state["active_param"] not in clean_param_cols and clean_param_cols:
+        st.session_state["active_param"] = clean_param_cols[0]
+
+    if col_ts and col_ts in df.columns:
+        try:
+            df[col_ts] = pd.to_datetime(df[col_ts], errors='coerce')
+            df = df.sort_values(col_ts).reset_index(drop=True)
+        except Exception:
+            pass
+
+    # Build a reliable attempt number for retry analysis.
+    # A column named "retry" usually stores the number of retries:
+    # 0 retries = passed on attempt 1, 1 retry = passed on attempt 2.
+    # A column named "attempt" or "try" usually stores the attempt number directly.
+    if col_retry and col_retry in df.columns:
+        retry_values = pd.to_numeric(df[col_retry], errors="coerce")
+        retry_column_name = str(col_retry).lower()
+
+        if "retry" in retry_column_name:
+            df["Attempt_Number"] = retry_values + 1
+        else:
+            df["Attempt_Number"] = retry_values
+
+        df.loc[df["Attempt_Number"] < 1, "Attempt_Number"] = np.nan
+
+    elif col_unit and col_unit in df.columns:
+        # When no retry field exists, infer the attempt number from repeated
+        # serial numbers in chronological order.
+        df["Attempt_Number"] = df.groupby(col_unit, dropna=False).cumcount() + 1
+
+    else:
+        # Retry distribution cannot be determined without either a retry field
+        # or a unit identifier.
+        df["Attempt_Number"] = np.nan
+
+    if col_res and col_res in df.columns:
+        res_upper = df[col_res].astype(str).str.upper()
+        df["Pass_Fail_Group"] = np.where(res_upper.str.contains("PASS|OK|1|SUCCESS", na=False), "PASSED", "FAILED")
+    else:
+        df["Pass_Fail_Group"] = "PASSED"
+
+    # ---------------------------------------------------------
+    # Sidebar Navigation Menu
+    # ---------------------------------------------------------
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("Navigation")
+
+    if st.sidebar.button("1. Production Yield Dashboard", use_container_width=True, key="nav_1"):
+        st.session_state["active_category"] = "1. Production Yield Dashboard"
+
+    with st.sidebar.expander("2. Operator Performance", expanded=(st.session_state["active_category"] == "2. Operator Performance Monitoring")):
+        selected_p2 = st.selectbox("Select Parameter", clean_param_cols if clean_param_cols else [""], key="sb_p2")
+        if st.button("Confirm", key="btn_p2", use_container_width=True):
+            st.session_state["active_category"] = "2. Operator Performance Monitoring"
+            st.session_state["active_param"] = selected_p2
+
+    if st.sidebar.button("3. Manufacturing Line Monitoring", use_container_width=True, key="nav_3"):
+        st.session_state["active_category"] = "3. Manufacturing Line Monitoring"
+
+    with st.sidebar.expander("4. Control Charts & Histograms", expanded=(st.session_state["active_category"] == "4. Control Charts & Histograms")):
+        selected_p4 = st.selectbox("Select Parameter", clean_param_cols if clean_param_cols else [""], key="sb_p4")
+        if st.button("Confirm", key="btn_p4", use_container_width=True):
+            st.session_state["active_category"] = "4. Control Charts & Histograms"
+            st.session_state["active_param"] = selected_p4
+
+    with st.sidebar.expander("5. Compare Station", expanded=(st.session_state["active_category"] == "5. Compare Station")):
+        selected_p5 = st.selectbox("Select Parameter", clean_param_cols if clean_param_cols else [""], key="sb_p5")
+        if st.button("Confirm", key="btn_p5", use_container_width=True):
+            st.session_state["active_category"] = "5. Compare Station"
+            st.session_state["active_param"] = selected_p5
+
+    with st.sidebar.expander("6. Trend / Tendency Monitoring", expanded=(st.session_state["active_category"] == "6. Trend / Tendency Monitoring")):
+        selected_p6 = st.selectbox("Select Parameter", clean_param_cols if clean_param_cols else [""], key="sb_p6")
+        if st.button("Confirm", key="btn_p6", use_container_width=True):
+            st.session_state["active_category"] = "6. Trend / Tendency Monitoring"
+            st.session_state["active_param"] = selected_p6
+
+    with st.sidebar.expander("7. PASS vs FAIL Comparison", expanded=(st.session_state["active_category"] == "7. PASS vs FAIL Comparison")):
+        selected_p7 = st.selectbox("Select Parameter", clean_param_cols if clean_param_cols else [""], key="sb_p7")
+        if st.button("Confirm", key="btn_p7", use_container_width=True):
+            st.session_state["active_category"] = "7. PASS vs FAIL Comparison"
+            st.session_state["active_param"] = selected_p7
+
+    active_cat = st.session_state["active_category"]
+    active_p = st.session_state["active_param"]
+
+    # ---------------------------------------------------------
+    # Views Implementation
+    # ---------------------------------------------------------
+    if active_cat == "1. Production Yield Dashboard":
+        st.title("Production Yield Dashboard")
+        
+        total_units = len(df)
+        passed_df = df[df["Pass_Fail_Group"] == "PASSED"]
+        failed_df = df[df["Pass_Fail_Group"] == "FAILED"]
+        
+        passed_count = len(passed_df)
+        failed_count = len(failed_df)
+        pass_rate = (passed_count / total_units * 100) if total_units > 0 else 0
+        fail_rate = (failed_count / total_units * 100) if total_units > 0 else 0
+        
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Total Tested Units", f"{total_units:,} pcs")
+        m2.metric("PASSED Units", f"{passed_count:,} pcs", delta=f"{pass_rate:.1f}%", delta_color="off")
+        m3.metric("FAILED Units", f"{failed_count:,} pcs", delta=f"{fail_rate:.1f}%", delta_color="off")
+        
+        st.markdown("---")
+        c1, c2 = st.columns(2)
+        
+        with c1:
+            st.subheader("Yield Rate Breakdown")
+            fig_yield = px.pie(
+                names=["PASSED", "FAILED"], values=[passed_count if passed_count > 0 else 1, failed_count],
+                color=["PASSED", "FAILED"], color_discrete_map={"PASSED": "#2ECC71", "FAILED": "#E74C3C"}, hole=0.4
+            )
+            fig_yield.update_traces(textinfo="label+percent+value", textfont=dict(color="#FFFFFF", size=13))
+            st.plotly_chart(apply_dark_theme(fig_yield), use_container_width=True)
             
-            <button onclick="switchView('yield')" class="nav-btn w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center space-x-2.5 bg-blue-600 text-white shadow-sm" data-target="yield">
-                <i class="fa-solid fa-chart-pie w-5 text-center"></i>
-                <span>1. Production Yield Dashboard</span>
-            </button>
-
-            <div class="space-y-1">
-                <button onclick="toggleExpand('operator-exp')" class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center justify-between text-slate-300 hover:bg-slate-800">
-                    <span class="flex items-center space-x-2.5"><i class="fa-solid fa-user-gear w-5 text-center"></i><span>2. Operator Performance</span></span>
-                    <i class="fa-solid fa-chevron-down text-xs text-slate-500"></i>
-                </button>
-                <div id="operator-exp" class="pl-7 pr-2 py-1 space-y-2 hidden">
-                    <label class="block text-xs text-slate-400">Select Parameter</label>
-                    <select id="param-op" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-xs text-slate-200"></select>
-                    <button onclick="confirmView('operator')" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-1.5 rounded transition">Confirm</button>
-                </div>
-            </div>
-
-            <button onclick="switchView('line')" class="nav-btn w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center space-x-2.5 text-slate-300 hover:bg-slate-800" data-target="line">
-                <i class="fa-solid fa-network-wired w-5 text-center"></i>
-                <span>3. Manufacturing Line Monitoring</span>
-            </button>
-
-            <div class="space-y-1">
-                <button onclick="toggleExpand('control-exp')" class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center justify-between text-slate-300 hover:bg-slate-800">
-                    <span class="flex items-center space-x-2.5"><i class="fa-solid fa-sliders w-5 text-center"></i><span>4. Control Charts & Histograms</span></span>
-                    <i class="fa-solid fa-chevron-down text-xs text-slate-500"></i>
-                </button>
-                <div id="control-exp" class="pl-7 pr-2 py-1 space-y-2 hidden">
-                    <label class="block text-xs text-slate-400">Select Parameter</label>
-                    <select id="param-cc" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-xs text-slate-200"></select>
-                    <button onclick="confirmView('control')" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-1.5 rounded transition">Confirm</button>
-                </div>
-            </div>
-
-            <div class="space-y-1">
-                <button onclick="toggleExpand('station-exp')" class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center justify-between text-slate-300 hover:bg-slate-800">
-                    <span class="flex items-center space-x-2.5"><i class="fa-solid fa-code-compare w-5 text-center"></i><span>5. Compare Station</span></span>
-                    <i class="fa-solid fa-chevron-down text-xs text-slate-500"></i>
-                </button>
-                <div id="station-exp" class="pl-7 pr-2 py-1 space-y-2 hidden">
-                    <label class="block text-xs text-slate-400">Select Parameter</label>
-                    <select id="param-stn" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-xs text-slate-200"></select>
-                    <button onclick="confirmView('station')" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-1.5 rounded transition">Confirm</button>
-                </div>
-            </div>
-
-            <div class="space-y-1">
-                <button onclick="toggleExpand('trend-exp')" class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center justify-between text-slate-300 hover:bg-slate-800">
-                    <span class="flex items-center space-x-2.5"><i class="fa-solid fa-chart-line w-5 text-center"></i><span>6. Trend Monitoring</span></span>
-                    <i class="fa-solid fa-chevron-down text-xs text-slate-500"></i>
-                </button>
-                <div id="trend-exp" class="pl-7 pr-2 py-1 space-y-2 hidden">
-                    <label class="block text-xs text-slate-400">Select Parameter</label>
-                    <select id="param-trend" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-xs text-slate-200"></select>
-                    <button onclick="confirmView('trend')" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-1.5 rounded transition">Confirm</button>
-                </div>
-            </div>
-
-            <div class="space-y-1">
-                <button onclick="toggleExpand('pf-exp')" class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition flex items-center justify-between text-slate-300 hover:bg-slate-800">
-                    <span class="flex items-center space-x-2.5"><i class="fa-solid fa-scale-balanced w-5 text-center"></i><span>7. PASS vs FAIL Comparison</span></span>
-                    <i class="fa-solid fa-chevron-down text-xs text-slate-500"></i>
-                </button>
-                <div id="pf-exp" class="pl-7 pr-2 py-1 space-y-2 hidden">
-                    <label class="block text-xs text-slate-400">Select Parameter</label>
-                    <select id="param-pf" class="w-full bg-slate-900 border border-slate-700 rounded p-1.5 text-xs text-slate-200"></select>
-                    <button onclick="confirmView('pf')" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium py-1.5 rounded transition">Confirm</button>
-                </div>
-            </div>
-        </div>
-    </aside>
-
-    <main class="flex-1 p-6 md:p-8 overflow-y-auto">
-        <div id="welcome-state" class="flex flex-col items-center justify-center h-full text-center space-y-4 py-20">
-            <div class="bg-blue-500/10 text-blue-400 p-4 rounded-2xl border border-blue-500/20">
-                <i class="fa-solid fa-file-excel text-4xl"></i>
-            </div>
-            <h2 class="text-2xl font-bold tracking-tight">Production Quality Control Dashboard</h2>
-            <p class="text-slate-400 max-w-md text-sm">Please upload a CSV or XLSX file using the sidebar menu on the left to start exploring analytics.</p>
-        </div>
-
-        <div id="dashboard-content" class="space-y-6 hidden">
+            sc1, sc2 = st.columns(2)
+            sc1.metric("Passed Devices", f"{passed_count:,} pcs", delta=f"{pass_rate:.1f}%", delta_color="off")
+            sc2.metric("Failed Devices", f"{failed_count:,} pcs", delta=f"{fail_rate:.1f}%", delta_color="off")
             
-            <div id="view-yield" class="view-panel space-y-6">
-                <h2 class="text-2xl font-bold tracking-tight">Production Yield Dashboard</h2>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 shadow-sm">
-                        <div class="text-xs uppercase tracking-wider text-slate-400 font-medium">Total Tested Units</div>
-                        <div id="m-total" class="text-2xl font-extrabold mt-1 text-slate-100">0 pcs</div>
-                    </div>
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 shadow-sm">
-                        <div class="text-xs uppercase tracking-wider text-slate-400 font-medium">PASSED Units</div>
-                        <div class="flex items-baseline justify-between mt-1">
-                            <div id="m-passed" class="text-2xl font-extrabold text-emerald-400">0 pcs</div>
-                            <span id="m-pass-rate" class="text-sm font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">0.0%</span>
-                        </div>
-                    </div>
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 shadow-sm">
-                        <div class="text-xs uppercase tracking-wider text-slate-400 font-medium">FAILED Units</div>
-                        <div class="flex items-baseline justify-between mt-1">
-                            <div id="m-failed" class="text-2xl font-extrabold text-rose-400">0 pcs</div>
-                            <span id="m-fail-rate" class="text-sm font-semibold text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded">0.0%</span>
-                        </div>
-                    </div>
-                </div>
+        with c2:
+            st.subheader("Passed Units by Final Attempt")
 
-                <hr class="border-slate-800">
+            retry_series = pd.to_numeric(
+                passed_df["Attempt_Number"], errors="coerce"
+            ).dropna()
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                        <h3 class="font-bold text-base">Yield Rate Breakdown</h3>
-                        <div id="chart-yield-pie" class="w-full h-72"></div>
-                        <div class="grid grid-cols-2 gap-4 pt-2">
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Passed Devices</div>
-                                <div id="sub-passed" class="text-lg font-bold text-emerald-400 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Failed Devices</div>
-                                <div id="sub-failed" class="text-lg font-bold text-rose-400 mt-0.5">0 pcs</div>
-                            </div>
-                        </div>
-                    </div>
+            if retry_series.empty:
+                st.info(
+                    "Retry data is unavailable. Map a retry/attempt column or "
+                    "a unit serial number column in Column Mapping Settings."
+                )
+            else:
+                retry_series = retry_series.round().astype(int)
 
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                        <h3 class="font-bold text-base">Passed Units by Final Attempt</h3>
-                        <div id="chart-retry-pie" class="w-full h-72"></div>
-                        <div class="grid grid-cols-3 gap-2 pt-2">
-                            <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800 text-center">
-                                <div class="text-[11px] text-slate-400">First-Attempt</div>
-                                <div id="try-1-val" class="text-sm font-bold text-emerald-400 mt-0.5">0 units</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800 text-center">
-                                <div class="text-[11px] text-slate-400">Second-Attempt</div>
-                                <div id="try-2-val" class="text-sm font-bold text-amber-400 mt-0.5">0 units</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800 text-center">
-                                <div class="text-[11px] text-slate-400">3+ Attempts</div>
-                                <div id="try-3-val" class="text-sm font-bold text-orange-400 mt-0.5">0 units</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-operator" class="view-panel space-y-6 hidden">
-                <h2 class="text-2xl font-bold tracking-tight">Operator Performance Monitoring</h2>
-                <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                    <h3 id="op-title" class="font-bold text-base">Station Distribution & Quartile Breakdown</h3>
-                    <div id="chart-operator-box" class="w-full h-96"></div>
-                    <div class="pt-4">
-                        <h4 class="text-sm font-semibold text-slate-300 mb-3">Device Count per Quartile Range</h4>
-                        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Min Count</div>
-                                <div id="q-min" class="text-base font-bold text-slate-200 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Q1 or Lower</div>
-                                <div id="q-q1" class="text-base font-bold text-slate-200 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Median Count</div>
-                                <div id="q-med" class="text-base font-bold text-slate-200 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Q3 or Higher</div>
-                                <div id="q-q3" class="text-base font-bold text-slate-200 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800 col-span-2 md:col-span-1">
-                                <div class="text-xs text-slate-400">Max Count</div>
-                                <div id="q-max" class="text-base font-bold text-slate-200 mt-0.5">0 pcs</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-line" class="view-panel space-y-6 hidden">
-                <h2 class="text-2xl font-bold tracking-tight">Manufacturing Line Monitoring</h2>
-                <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                    <h3 class="font-bold text-base">Failure Reason Pareto Chart & Device Count Highlights</h3>
-                    <div id="chart-pareto" class="w-full h-96"></div>
-                    <div class="pt-2">
-                        <h4 class="text-sm font-semibold text-slate-300 mb-3">Device Count by Failure Type</h4>
-                        <div id="pareto-metrics-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3"></div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-control" class="view-panel space-y-6 hidden">
-                <h2 class="text-2xl font-bold tracking-tight">Control Charts & Histograms</h2>
-                <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-                    <div class="bg-cardbg p-3.5 rounded-xl border border-slate-700/50"><div class="text-xs text-slate-400">Mean</div><div id="cc-mean" class="text-lg font-bold mt-0.5">0.000</div></div>
-                    <div class="bg-cardbg p-3.5 rounded-xl border border-slate-700/50"><div class="text-xs text-slate-400">Std Dev (sigma)</div><div id="cc-std" class="text-lg font-bold mt-0.5">0.000</div></div>
-                    <div class="bg-cardbg p-3.5 rounded-xl border border-slate-700/50"><div class="text-xs text-slate-400">UCL (+3sigma)</div><div id="cc-ucl" class="text-lg font-bold text-rose-400 mt-0.5">0.000</div></div>
-                    <div class="bg-cardbg p-3.5 rounded-xl border border-slate-700/50"><div class="text-xs text-slate-400">LCL (-3sigma)</div><div id="cc-lcl" class="text-lg font-bold text-rose-400 mt-0.5">0.000</div></div>
-                    <div class="bg-cardbg p-3.5 rounded-xl border border-slate-700/50 col-span-2 md:col-span-1"><div class="text-xs text-slate-400">Total Samples</div><div id="cc-samples" class="text-lg font-bold mt-0.5">0 pcs</div></div>
-                </div>
-
-                <hr class="border-slate-800">
-
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                        <h3 id="cc-chart-title" class="font-bold text-base">1. Control Chart</h3>
-                        <div id="chart-control" class="w-full h-72"></div>
-                        <div class="grid grid-cols-2 gap-4 pt-2">
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Inside +/-3sigma</div>
-                                <div id="cc-in" class="text-base font-bold text-emerald-400 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400">Outside (Outlier)</div>
-                                <div id="cc-out" class="text-base font-bold text-rose-400 mt-0.5">0 pcs</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                        <h3 id="hist-chart-title" class="font-bold text-base">2. Histogram & Sigma Tiers</h3>
-                        <div id="chart-histogram" class="w-full h-72"></div>
-                        <div class="grid grid-cols-3 gap-2 pt-2">
-                            <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800 text-center">
-                                <div class="text-[11px] text-slate-400">Low (&lt; -1.5&sigma;)</div>
-                                <div id="tier-low" class="text-sm font-bold text-amber-400 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800 text-center">
-                                <div class="text-[11px] text-slate-400">Core (&plusmn;1.5&sigma;)</div>
-                                <div id="tier-mid" class="text-sm font-bold text-emerald-400 mt-0.5">0 pcs</div>
-                            </div>
-                            <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800 text-center">
-                                <div class="text-[11px] text-slate-400">High (&gt; +1.5&sigma;)</div>
-                                <div id="tier-high" class="text-sm font-bold text-amber-400 mt-0.5">0 pcs</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-station" class="view-panel space-y-6 hidden">
-                <h2 class="text-2xl font-bold tracking-tight">Compare Station Analysis</h2>
-                <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                    <h3 id="stn-box-title" class="font-bold text-base">Station Distribution</h3>
-                    <div id="chart-station-box" class="w-full h-96"></div>
-                    <div class="pt-4 space-y-3">
-                        <h4 class="text-sm font-semibold text-slate-300">Station Summary Statistics Table</h4>
-                        <div class="overflow-x-auto rounded-lg border border-slate-800">
-                            <table id="table-station-summary" class="w-full text-left text-sm text-slate-300">
-                                <thead class="bg-slate-900 text-xs uppercase text-slate-400 border-b border-slate-800"></thead>
-                                <tbody class="divide-y divide-slate-800"></tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-trend" class="view-panel space-y-6 hidden">
-                <h2 class="text-2xl font-bold tracking-tight">Trend / Tendency Monitoring</h2>
-                <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                    <h3 id="trend-title" class="font-bold text-base">Trend Monitoring</h3>
-                    <div id="chart-trend" class="w-full h-96"></div>
-                    <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800 inline-block">
-                        <div class="text-xs text-slate-400">Total Analyzed Samples for Trend</div>
-                        <div id="trend-count" class="text-base font-bold text-slate-200 mt-0.5">0 pcs</div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-pf" class="view-panel space-y-6 hidden">
-                <h2 class="text-2xl font-bold tracking-tight">PASS vs FAIL Unit Comparison</h2>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                        <h3 class="font-bold text-base">Violin Distribution</h3>
-                        <div id="chart-pf-violin" class="w-full h-80"></div>
-                    </div>
-                    <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                        <h3 class="font-bold text-base">Overlay Histogram</h3>
-                        <div id="chart-pf-hist" class="w-full h-80"></div>
-                    </div>
-                </div>
-                <div class="bg-cardbg p-5 rounded-xl border border-slate-700/50 space-y-4 shadow-sm">
-                    <div id="pf-breakdown-metric" class="bg-slate-900/50 p-3 rounded-lg border border-slate-800 inline-block text-sm font-semibold"></div>
-                    <h3 class="text-sm font-semibold text-slate-300 pt-2">Detailed Statistical Comparison Table</h3>
-                    <div class="overflow-x-auto rounded-lg border border-slate-800">
-                        <table id="table-pf-summary" class="w-full text-left text-sm text-slate-300">
-                            <thead class="bg-slate-900 text-xs uppercase text-slate-400 border-b border-slate-800"></thead>
-                            <tbody class="divide-y divide-slate-800"></tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-        </div>
-    </main>
-
-    <script>
-        let globalData = [];
-        let globalColumns = [];
-        let numericColumns = [];
-        let activeView = 'yield';
-
-        // Mapping configuration state
-        const mappingKeys = {
-            unit: ['serial', 'sn', 'unit', 'meter', 'barcode', 'id'],
-            ts: ['time', 'date', 'timestamp'],
-            stn: ['station', 'ate', 'line', 'tester', 'stn'],
-            res: ['result', 'status', 'pass', 'judge', 'outcome'],
-            fail: ['fail', 'reason', 'symptom', 'error', 'item', 'failed'],
-            time: ['duration', 'testtime', 'sec', 'timesec', 'elapsed'],
-            retry: ['retry', 'attempt', 'try', 'count']
-        };
-
-        const excludeKeywords = ['station', 'stn', 'ate', 'id', 'index', 'serial', 'retry', 'attempt', 'unnamed'];
-
-        // Mobile Menu Toggle
-        document.getElementById('mobile-menu-btn').addEventListener('click', () => {
-            const sidebar = document.getElementById('sidebar');
-            sidebar.classList.toggle('hidden');
-        });
-
-        function toggleExpand(id) {
-            const el = document.getElementById(id);
-            el.classList.toggle('hidden');
-        }
-
-        // Plotly Template Dark Theme
-        const darkLayoutConfig = {
-            template: 'plotly_dark',
-            paper_bgcolor: 'rgba(0,0,0,0)',
-            plot_bgcolor: 'rgba(0,0,0,0)',
-            font: { color: '#FFFFFF', size: 12 },
-            legend: { font: { color: '#FFFFFF' } },
-            margin: { t: 40, r: 20, b: 40, l: 50 }
-        };
-
-        function guessColumn(cols, keywords) {
-            for (let kw of keywords) {
-                for (let col of cols) {
-                    let clean = col.toLowerCase().replace(/[_ \-]/g, '');
-                    if (clean.includes(kw.toLowerCase())) return col;
-                }
-            }
-            return null;
-        }
-
-        // Handle File Upload via SheetJS
-        document.getElementById('file-uploader').addEventListener('change', (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-
-            const reader = new FileReader();
-            const isCsv = file.name.endsWith('.csv');
-
-            reader.onload = function(evt) {
-                try {
-                    let data = evt.target.result;
-                    let workbook;
-                    if (isCsv) {
-                        workbook = XLSX.read(data, { type: 'binary' });
-                    } else {
-                        workbook = XLSX.read(new Uint8Array(data), { type: 'array' });
+                attempt_breakdown = pd.DataFrame(
+                    {
+                        "Final Attempt": [
+                            "Passed on Attempt 1",
+                            "Passed on Attempt 2",
+                            "Passed on Attempt 3 or Later",
+                        ],
+                        "Units": [
+                            int((retry_series == 1).sum()),
+                            int((retry_series == 2).sum()),
+                            int((retry_series >= 3).sum()),
+                        ],
                     }
-                    const sheetName = workbook.SheetNames.includes("ProductionData") ? "ProductionData" : workbook.SheetNames[0];
-                    const worksheet = workbook.Sheets[sheetName];
-                    globalData = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
-
-                    if (globalData.length === 0) {
-                        alert("The uploaded file is empty.");
-                        return;
-                    }
-
-                    globalColumns = Object.keys(globalData[0]);
-                    setupMappingDropdowns();
-                    processAndRenderDashboard();
-
-                    document.getElementById('upload-status').classList.remove('hidden');
-                    document.getElementById('record-count-text').innerText = `Loaded ${globalData.length.toLocaleString()} records successfully!`;
-                    document.getElementById('mapping-container').classList.remove('opacity-50', 'pointer-events-none');
-                    document.getElementById('welcome-state').classList.add('hidden');
-                    document.getElementById('dashboard-content').classList.remove('hidden');
-                } catch (err) {
-                    alert(`Failed to load file: ${err.message}`);
-                }
-            };
-
-            if (isCsv) {
-                reader.readAsBinaryString(file);
-            } else {
-                reader.readAsArrayBuffer(file);
-            }
-        });
-
-        function setupMappingDropdowns() {
-            const mapFields = ['unit', 'ts', 'stn', 'res', 'fail', 'time', 'retry'];
-            mapFields.forEach(field => {
-                const select = document.getElementById(`map-${field}`);
-                select.innerHTML = '<option value="">-- None --</option>';
-                globalColumns.forEach(col => {
-                    let opt = document.createElement('option');
-                    opt.value = col;
-                    opt.innerText = col;
-                    select.appendChild(opt);
-                });
-
-                // Auto-select best guess
-                let defaultCol = guessColumn(globalColumns, mappingKeys[field]);
-                if (defaultCol) select.value = defaultCol;
-                select.onchange = () => processAndRenderDashboard();
-            });
-
-            // Identify numeric columns
-            numericColumns = globalColumns.filter(col => {
-                let lower = col.toLowerCase();
-                if (excludeKeywords.some(kw => lower.includes(kw))) return false;
-                // Check if at least some values are numeric
-                return globalData.some(row => !isNaN(parseFloat(row[col])) && row[col] !== "");
-            });
-            if (numericColumns.length === 0) {
-                numericColumns = globalColumns.filter(col => globalData.some(row => !isNaN(parseFloat(row[col]))));
-            }
-
-            // Populate parameter dropdowns
-            ['param-op', 'param-cc', 'param-stn', 'param-trend', 'param-pf'].forEach(id => {
-                const sel = document.getElementById(id);
-                sel.innerHTML = '';
-                numericColumns.forEach(col => {
-                    let opt = document.createElement('option');
-                    opt.value = col;
-                    opt.innerText = col;
-                    sel.appendChild(opt);
-                });
-            });
-        }
-
-        function getMapping() {
-            return {
-                unit: document.getElementById('map-unit').value,
-                ts: document.getElementById('map-ts').value,
-                stn: document.getElementById('map-stn').value,
-                res: document.getElementById('map-res').value,
-                fail: document.getElementById('map-fail').value,
-                time: document.getElementById('map-time').value,
-                retry: document.getElementById('map-retry').value
-            };
-        }
-
-        function processAndRenderDashboard() {
-            const mapping = getMapping();
-
-            // Enrich dataset with calculated helper properties
-            globalData.forEach(row => {
-                // Pass/Fail Group
-                if (mapping.res && row[mapping.res] !== undefined) {
-                    let val = String(row[mapping.res]).toUpperCase();
-                    row.__Pass_Fail_Group = (val.includes('PASS') || val.includes('OK') || val === '1' || val.includes('SUCCESS')) ? 'PASSED' : 'FAILED';
-                } else {
-                    row.__Pass_Fail_Group = 'PASSED';
-                }
-
-                // Attempt Number logic
-                if (mapping.retry && row[mapping.retry] !== undefined && !isNaN(row[mapping.retry])) {
-                    let rVal = parseFloat(row[mapping.retry]);
-                    let colName = mapping.retry.toLowerCase();
-                    row.__Attempt_Number = colName.includes('retry') ? rVal + 1 : rVal;
-                } else {
-                    row.__Attempt_Number = NaN;
-                }
-            });
-
-            // If no retry column, infer via unit repetition
-            if (!mapping.retry && mapping.unit) {
-                let counts = {};
-                globalData.forEach(row => {
-                    let u = row[mapping.unit];
-                    if (u !== undefined && u !== '') {
-                        counts[u] = (counts[u] || 0) + 1;
-                        row.__Attempt_Number = counts[u];
-                    } else {
-                        row.__Attempt_Number = 1;
-                    }
-                });
-            }
-
-            renderActiveView();
-        }
-
-        function switchView(viewName) {
-            activeView = viewName;
-            document.querySelectorAll('.view-panel').forEach(p => p.classList.add('hidden'));
-            document.getElementById(`view-${viewName}`).classList.remove('hidden');
-
-            document.querySelectorAll('.nav-btn').forEach(b => {
-                b.classList.remove('bg-blue-600', 'text-white');
-                b.classList.add('text-slate-300', 'hover:bg-slate-800');
-            });
-            const activeBtn = document.querySelector(`[data-target="${viewName}"]`);
-            if (activeBtn) {
-                activeBtn.classList.remove('text-slate-300', 'hover:bg-slate-800');
-                activeBtn.classList.add('bg-blue-600', 'text-white');
-            }
-
-            renderActiveView();
-        }
-
-        function confirmView(viewName) {
-            switchView(viewName);
-            // Close mobile sidebar if open
-            if (window.innerWidth < 768) {
-                document.getElementById('sidebar').classList.add('hidden');
-            }
-        }
-
-        function renderActiveView() {
-            if (globalData.length === 0) return;
-
-            if (activeView === 'yield') renderYieldDashboard();
-            else if (activeView === 'operator') renderOperatorPerformance();
-            else if (activeView === 'line') renderManufacturingLine();
-            else if (activeView === 'control') renderControlCharts();
-            else if (activeView === 'station') renderCompareStation();
-            else if (activeView === 'trend') renderTrendMonitoring();
-            else if (activeView === 'pf') renderPassFailComparison();
-        }
-
-        // --- VIEW 1 RENDERER ---
-        function renderYieldDashboard() {
-            const total = globalData.length;
-            const passed = globalData.filter(r => r.__Pass_Fail_Group === 'PASSED');
-            const failed = globalData.filter(r => r.__Pass_Fail_Group === 'FAILED');
-
-            const passRate = total > 0 ? (passed.length / total * 100).toFixed(1) : 0;
-            const failRate = total > 0 ? (failed.length / total * 100).toFixed(1) : 0;
-
-            document.getElementById('m-total').innerText = `${total.toLocaleString()} pcs`;
-            document.getElementById('m-passed').innerText = `${passed.length.toLocaleString()} pcs`;
-            document.getElementById('m-pass-rate').innerText = `${passRate}%`;
-            document.getElementById('m-failed').innerText = `${failed.length.toLocaleString()} pcs`;
-            document.getElementById('m-fail-rate').innerText = `${failRate}%`;
-
-            document.getElementById('sub-passed').innerText = `${passed.length.toLocaleString()} pcs`;
-            document.getElementById('sub-failed').innerText = `${failed.length.toLocaleString()} pcs`;
-
-            // Yield Pie Chart
-            Plotly.newPlot('chart-yield-pie', [{
-                values: [passed.length > 0 ? passed.length : 1, failed.length],
-                labels: ['PASSED', 'FAILED'],
-                type: 'pie',
-                hole: 0.4,
-                marker: { colors: ['#2ECC71', '#E74C3C'] },
-                textinfo: 'label+percent+value',
-                textfont: { color: '#FFFFFF', size: 13 }
-            }], { ...darkLayoutConfig, height: 280, showlegend: false }, { responsive: true });
-
-            // Attempt Breakdown
-            let t1 = 0, t2 = 0, t3plus = 0;
-            passed.forEach(r => {
-                let att = Math.round(r.__Attempt_Number);
-                if (att === 1) t1++;
-                else if (att === 2) t2++;
-                else if (att >= 3) t3plus++;
-                else t1++; // Default fallback
-            });
-
-            const validRetryTotal = t1 + t2 + t3plus;
-            document.getElementById('try-1-val').innerText = `${t1.toLocaleString()} units`;
-            document.getElementById('try-2-val').innerText = `${t2.toLocaleString()} units`;
-            document.getElementById('try-3-val').innerText = `${t3plus.toLocaleString()} units`;
-
-            Plotly.newPlot('chart-retry-pie', [{
-                values: [t1, t2, t3plus],
-                labels: ['Passed on Attempt 1', 'Passed on Attempt 2', 'Passed on Attempt 3 or Later'],
-                type: 'pie',
-                marker: { colors: ['#27AE60', '#F1C40F', '#E67E22'] },
-                textinfo: 'label+percent+value',
-                textposition: 'inside'
-            }], { ...darkLayoutConfig, height: 280, showlegend: false }, { responsive: true });
-        }
-
-        // --- VIEW 2 RENDERER ---
-        function renderOperatorPerformance() {
-            const param = document.getElementById('param-op').value;
-            if (!param) return;
-
-            const mapping = getMapping();
-            const stnCol = mapping.stn || globalColumns[0];
-
-            let values = [];
-            let dataPoints = globalData.map(r => {
-                let v = parseFloat(r[param]);
-                if (!isNaN(v)) {
-                    values.push(v);
-                    return { station: String(r[stnCol] || 'Unknown'), val: v };
-                }
-                return null;
-            }).filter(Boolean);
-
-            if (values.length === 0) return;
-
-            // Box Plot by Station
-            let stations = [...new Set(dataPoints.map(d => d.station))];
-            let traces = stations.map(stn => {
-                let stnVals = dataPoints.filter(d => d.station === stn).map(d => d.val);
-                return {
-                    y: stnVals,
-                    name: stn,
-                    type: 'box',
-                    boxpoints: 'all',
-                    jitter: 0.3,
-                    pointpos: -1.8
-                };
-            });
-
-            Plotly.newPlot('chart-operator-box', traces, {
-                ...darkLayoutConfig,
-                height: 380,
-                yaxis: { title: param },
-                xaxis: { title: 'Station' }
-            }, { responsive: true });
-
-            // Quartile statistics calculations
-            values.sort((a, b) => a - b);
-            const min = values[0];
-            const max = values[values.length - 1];
-            const q1 = quantile(values, 0.25);
-            const med = quantile(values, 0.50);
-            const q3 = quantile(values, 0.75);
-
-            document.getElementById('q-min').innerText = `${values.filter(v => v === min).length} pcs (Val: ${min.toFixed(2)})`;
-            document.getElementById('q-q1').innerText = `${values.filter(v => v <= q1).length.toLocaleString()} pcs`;
-            document.getElementById('q-med').innerText = `${values.filter(v => v <= med).length.toLocaleString()} pcs (Med: ${med.toFixed(2)})`;
-            document.getElementById('q-q3').innerText = `${values.filter(v => v >= q3).length.toLocaleString()} pcs`;
-            document.getElementById('q-max').innerText = `${values.filter(v => v === max).length} pcs (Val: ${max.toFixed(2)})`;
-        }
-
-        // --- VIEW 3 RENDERER ---
-        function renderManufacturingLine() {
-            const mapping = getMapping();
-            const failCol = mapping.fail || guessColumn(globalColumns, ['fail', 'reason', 'error', 'symptom']);
-
-            if (!failCol) {
-                document.getElementById('chart-pareto').innerHTML = '<div class="text-center text-slate-400 py-20">Failure column not mapped.</div>';
-                return;
-            }
-
-            const invalidFails = ['N/A', 'NONE', 'PASSED', 'PASS', 'OK', '0', 'NAN', 'TRUE', 'FALSE', ''];
-            let failCounts = {};
-            let totalFails = 0;
-
-            globalData.forEach(r => {
-                let f = String(r[failCol] || '').trim();
-                if (f !== '' && !invalidFails.includes(f.toUpperCase())) {
-                    failCounts[f] = (failCounts[f] || 0) + 1;
-                    totalFails++;
-                }
-            });
-
-            let sortedFails = Object.keys(failCounts).map(k => ({ reason: k, count: failCounts[k] }))
-                                    .sort((a, b) => b.count - a.count);
-
-            if (sortedFails.length === 0) {
-                document.getElementById('chart-pareto').innerHTML = '<div class="text-center text-slate-400 py-20">No failure records found.</div>';
-                document.getElementById('pareto-metrics-grid').innerHTML = '';
-                return;
-            }
-
-            let reasons = sortedFails.map(d => d.reason).reverse();
-            let counts = sortedFails.map(d => d.count).reverse();
-
-            Plotly.newPlot('chart-pareto', [{
-                x: counts,
-                y: reasons,
-                type: 'bar',
-                orientation: 'h',
-                marker: { color: counts, colorscale: 'Reds' },
-                text: counts,
-                textposition: 'outside'
-            }], {
-                ...darkLayoutConfig,
-                height: Math.max(350, sortedFails.length * 40),
-                xaxis: { title: 'Count' },
-                coloraxis: { showscale: false }
-            }, { responsive: true });
-
-            // Metrics grid
-            let gridHtml = '';
-            sortedFails.forEach(d => {
-                let pct = (d.count / totalFails * 100).toFixed(1);
-                gridHtml += `
-                    <div class="bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                        <div class="text-xs text-slate-400 truncate" title="${d.reason}">${d.reason}</div>
-                        <div class="text-base font-bold text-slate-200 mt-0.5">${d.count.toLocaleString()} pcs <span class="text-xs font-normal text-slate-400">(${pct}%)</span></div>
-                    </div>
-                `;
-            });
-            document.getElementById('pareto-metrics-grid').innerHTML = gridHtml;
-        }
-
-        // --- VIEW 4 RENDERER ---
-        function renderControlCharts() {
-            const param = document.getElementById('param-cc').value;
-            if (!param) return;
-
-            let values = [];
-            globalData.forEach(r => {
-                let v = parseFloat(r[param]);
-                if (!isNaN(v)) values.push(v);
-            });
-
-            if (values.length === 0) return;
-
-            const n = values.length;
-            const mean = values.reduce((a, b) => a + b, 0) / n;
-            const variance = values.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (n > 1 ? n - 1 : 1);
-            const std = Math.sqrt(variance);
-            const ucl = mean + 3 * std;
-            const lcl = mean - 3 * std;
-
-            document.getElementById('cc-mean').innerText = mean.toFixed(3);
-            document.getElementById('cc-std').innerText = std.toFixed(3);
-            document.getElementById('cc-ucl').innerText = ucl.toFixed(3);
-            document.getElementById('cc-lcl').innerText = lcl.toFixed(3);
-            document.getElementById('cc-samples',).innerText = `${n.toLocaleString()} pcs`;
-
-            // Control Chart Scatter
-            Plotly.newPlot('chart-control', [{
-                y: values,
-                mode: 'markers',
-                marker: { color: '#3498DB', size: 6 },
-                name: 'Value'
-            }], {
-                ...darkLayoutConfig,
-                height: 260,
-                shapes: [
-                    { type: 'line', x0: 0, x1: 1, xref: 'paper', y0: mean, y1: mean, line: { color: '#2ECC71', width: 2 } },
-                    { type: 'line', x0: 0, x1: 1, xref: 'paper', y0: ucl, y1: ucl, line: { color: '#E74C3C', width: 2, dash: 'dash' } },
-                    { type: 'line', x0: 0, x1: 1, xref: 'paper', y0: lcl, y1: lcl, line: { color: '#E74C3C', width: 2, dash: 'dash' } }
-                ]
-            }, { responsive: true });
-
-            const inBound = values.filter(v => v >= lcl && v <= ucl).length;
-            const outBound = n - inBound;
-            document.getElementById('cc-in').innerText = `${inBound.toLocaleString()} pcs (${(inBound/n*100).toFixed(1)}%)`;
-            document.getElementById('cc-out').innerText = `${outBound.toLocaleString()} pcs (${(outBound/n*100).toFixed(1)}%)`;
-
-            // Histogram & Sigma Tiers
-            Plotly.newPlot('chart-histogram', [{
-                x: values,
-                type: 'histogram',
-                histnorm: 'probability density',
-                marker: { color: '#8E44AD' },
-                opacity: 0.65,
-                name: 'Histogram'
-            }], {
-                ...darkLayoutConfig,
-                height: 260
-            }, { responsive: true });
-
-            const low15 = mean - 1.5 * std;
-            const high15 = mean + 1.5 * std;
-            const cntLow = values.filter(v => v < low15).length;
-            const cntMid = values.filter(v => v >= low15 && v <= high15).length;
-            const cntHigh = values.filter(v => v > high15).length;
-
-            document.getElementById('tier-low').innerText = `${cntLow.toLocaleString()} pcs (${(cntLow/n*100).toFixed(1)}%)`;
-            document.getElementById('tier-mid').innerText = `${cntMid.toLocaleString()} pcs (${(cntMid/n*100).toFixed(1)}%)`;
-            document.getElementById('tier-high').innerText = `${cntHigh.toLocaleString()} pcs (${(cntHigh/n*100).toFixed(1)}%)`;
-        }
-
-        // --- VIEW 5 RENDERER ---
-        function renderCompareStation() {
-            const param = document.getElementById('param-stn').value;
-            if (!param) return;
-
-            const mapping = getMapping();
-            const stnCol = mapping.stn || globalColumns[0];
-
-            let stations = [...new Set(globalData.map(r => String(r[stnCol] || 'Unknown')))];
-            let traces = stations.map(stn => {
-                let stnVals = globalData.filter(r => String(r[stnCol] || 'Unknown') === stn)
-                                         .map(r => parseFloat(r[param]))
-                                         .filter(v => !isNaN(v));
-                return { y: stnVals, name: stn, type: 'box', boxpoints: 'all' };
-            });
-
-            Plotly.newPlot('chart-station-box', traces, { ...darkLayoutConfig, height: 380 }, { responsive: true });
-
-            // Summary Table Generation
-            let tableData = stations.map(stn => {
-                let vals = globalData.filter(r => String(r[stnCol] || 'Unknown') === stn)
-                                     .map(r => parseFloat(r[param]))
-                                     .filter(v => !isNaN(v));
-                vals.sort((a,b) => a - b);
-                let count = vals.length;
-                if (count === 0) return null;
-                let sum = vals.reduce((a,b) => a + b, 0);
-                let mean = sum / count;
-                let std = Math.sqrt(vals.reduce((a,b) => a + Math.pow(b - mean, 2), 0) / (count > 1 ? count - 1 : 1));
-                return {
-                    Station: stn,
-                    Count: count,
-                    Mean: mean.toFixed(3),
-                    Std: std.toFixed(3),
-                    Min: vals[0].toFixed(3),
-                    Q1: quantile(vals, 0.25).toFixed(3),
-                    Median: quantile(vals, 0.50).toFixed(3),
-                    Q3: quantile(vals, 0.75).toFixed(3),
-                    Max: vals[vals.length - 1].toFixed(3)
-                };
-            }).filter(Boolean);
-
-            renderTable('table-station-summary', tableData);
-        }
-
-        // --- VIEW 6 RENDERER ---
-        function renderTrendMonitoring() {
-            const param = document.getElementById('param-trend').value;
-            const mapping = getMapping();
-            const tsCol = mapping.ts;
-
-            if (!param || !tsCol) {
-                document.getElementById('chart-trend').innerHTML = '<div class="text-center text-slate-400 py-20">Select valid parameter and ensure timestamp is mapped.</div>';
-                return;
-            }
-
-            const stnCol = mapping.stn;
-            let validRows = globalData.filter(r => r[tsCol] !== undefined && !isNaN(parseFloat(r[param])));
+                )
+
+                # Keep all categories visible, including categories with zero units.
+                fig_retry = px.pie(
+                    attempt_breakdown,
+                    names="Final Attempt",
+                    values="Units",
+                    color="Final Attempt",
+                    color_discrete_map={
+                        "Passed on Attempt 1": "#27AE60",
+                        "Passed on Attempt 2": "#F1C40F",
+                        "Passed on Attempt 3 or Later": "#E67E22",
+                    },
+                )
+                fig_retry.update_traces(
+                    textinfo="label+percent+value",
+                    textposition="inside",
+                    hovertemplate="<b>%{label}</b><br>Units: %{value}<br>Share: %{percent}<extra></extra>",
+                )
+                fig_retry.update_layout(
+                    showlegend=True,
+                    legend_title_text=None,
+                )
+                st.plotly_chart(
+                    apply_dark_theme(fig_retry),
+                    use_container_width=True,
+                )
+
+                try1, try2, try3_plus = attempt_breakdown["Units"].tolist()
+                valid_retry_total = int(attempt_breakdown["Units"].sum())
+
+                rc1, rc2, rc3 = st.columns(3)
+                rc1.metric(
+                    "First-Attempt Pass",
+                    f"{try1:,} units",
+                    delta=f"{try1 / valid_retry_total * 100:.1f}%"
+                    if valid_retry_total else "0.0%",
+                    delta_color="off",
+                )
+                rc2.metric(
+                    "Second-Attempt Pass",
+                    f"{try2:,} units",
+                    delta=f"{try2 / valid_retry_total * 100:.1f}%"
+                    if valid_retry_total else "0.0%",
+                    delta_color="off",
+                )
+                rc3.metric(
+                    "Third-or-Later Pass",
+                    f"{try3_plus:,} units",
+                    delta=f"{try3_plus / valid_retry_total * 100:.1f}%"
+                    if valid_retry_total else "0.0%",
+                    delta_color="off",
+                )
+
+                missing_retry_count = passed_count - valid_retry_total
+                if missing_retry_count > 0:
+                    st.caption(
+                        f"Retry information is missing for "
+                        f"{missing_retry_count:,} passed units."
+                    )
+
+    elif active_cat == "2. Operator Performance Monitoring":
+        st.title("Operator Performance Monitoring")
+        if active_p and active_p in df.columns:
+            st.subheader(f"Station Distribution & Quartile Breakdown: {active_p}")
+            df_plot = df.copy()
+            df_plot[active_p] = pd.to_numeric(df_plot[active_p], errors='coerce')
+            stn_col = col_stn if (col_stn and col_stn in df.columns) else cols[0]
+            df_plot[stn_col] = df_plot[stn_col].astype(str)
+            df_plot = df_plot.dropna(subset=[active_p])
             
-            // Sort by timestamp
-            validRows.sort((a, b) => new Date(a[tsCol]) - new Date(b[tsCol]));
+            if len(df_plot) > 0:
+                fig_box = px.box(
+                    df_plot, x=stn_col, y=active_p, color=stn_col,
+                    points="all", title=f"{active_p} Distribution by Station"
+                )
+                fig_box.update_layout(height=450, xaxis_title="Station", yaxis_title=active_p)
+                st.plotly_chart(apply_dark_theme(fig_box), use_container_width=True)
+                
+                s_min = df_plot[active_p].min()
+                s_q1 = df_plot[active_p].quantile(0.25)
+                s_med = df_plot[active_p].median()
+                s_q3 = df_plot[active_p].quantile(0.75)
+                s_max = df_plot[active_p].max()
+                total_n = len(df_plot)
+                
+                cnt_min = int((df_plot[active_p] == s_min).sum())
+                cnt_q1 = int((df_plot[active_p] <= s_q1).sum())
+                cnt_med = int((df_plot[active_p] <= s_med).sum())
+                cnt_q3 = int((df_plot[active_p] >= s_q3).sum())
+                cnt_max = int((df_plot[active_p] == s_max).sum())
+                
+                st.markdown("### Device Count per Quartile Range")
+                mc1, mc2, mc3, mc4, mc5 = st.columns(5)
+                mc1.metric("Min Count", f"{cnt_min} pcs", delta=f"Val: {s_min:.2f}", delta_color="off")
+                mc2.metric("Q1 or Lower Count", f"{cnt_q1:,} pcs", delta=f"{cnt_q1/total_n*100:.1f}%", delta_color="off")
+                mc3.metric("Median Count", f"{cnt_med:,} pcs", delta=f"Med: {s_med:.2f}", delta_color="off")
+                mc4.metric("Q3 or Higher Count", f"{cnt_q3:,} pcs", delta=f"{cnt_q3/total_n*100:.1f}%", delta_color="off")
+                mc5.metric("Max Count", f"{cnt_max} pcs", delta=f"Val: {s_max:.2f}", delta_color="off")
+            else:
+                st.warning("No valid numeric data found for the selected parameter.")
+        else:
+            st.warning("Please select a valid parameter.")
 
-            let seriesMap = {};
-            validRows.forEach(r => {
-                let stn = stnCol ? String(r[stnCol] || 'Unknown') : 'Overall';
-                if (!seriesMap[stn]) seriesMap[stn] = { x: [], y: [] };
-                seriesMap[stn].x.push(r[tsCol]);
-                seriesMap[stn].y.push(parseFloat(r[param]));
-            });
+    elif active_cat == "3. Manufacturing Line Monitoring":
+        st.title("Manufacturing Line Monitoring")
+        st.subheader("Failure Reason Pareto Chart & Device Count Highlights")
+        
+        target_fail_col = col_fail if (col_fail and col_fail in df.columns) else guess_column(cols, ["fail", "reason", "error", "symptom"])
+        
+        if target_fail_col and target_fail_col in df.columns:
+            fail_df = df[
+                df[target_fail_col].notna() & 
+                (df[target_fail_col].astype(str).str.strip() != "") & 
+                (~df[target_fail_col].astype(str).str.upper().isin(["N/A", "NONE", "PASSED", "PASS", "OK", "0", "NAN", "TRUE", "FALSE"]))
+            ]
+        else:
+            fail_df = pd.DataFrame()
+            
+        if len(fail_df) > 0:
+            pareto = fail_df[target_fail_col].value_counts().reset_index()
+            pareto.columns = ["Failure Reason", "Count"]
+            total_fails = len(fail_df)
+            pareto["Percentage"] = (pareto["Count"] / total_fails) * 100
+            
+            fig_pareto = px.bar(
+                pareto.sort_values(by="Count", ascending=True), x="Count", y="Failure Reason",
+                orientation="h", text="Count", color="Count", color_continuous_scale="Reds"
+            )
+            fig_pareto.update_traces(textposition="outside")
+            fig_pareto.update_layout(height=max(400, len(pareto) * 45), coloraxis_showscale=False)
+            st.plotly_chart(apply_dark_theme(fig_pareto), use_container_width=True)
+            
+            st.markdown("### Device Count by Failure Type")
+            cols_list = st.columns(min(len(pareto), 4) if len(pareto) > 0 else 1)
+            for idx, row in pareto.iterrows():
+                col_idx = idx % 4
+                with cols_list[col_idx]:
+                    st.metric(f"{row['Failure Reason']}", f"{row['Count']:,} pcs", delta=f"{row['Percentage']:.1f}%", delta_color="off")
+        else:
+            st.info("No failure records found or failure column not mapped.")
 
-            let traces = Object.keys(seriesMap).map(stn => ({
-                x: seriesMap[stn].x,
-                y: seriesMap[stn].y,
-                mode: 'lines+markers',
-                name: stn
-            }));
+    elif active_cat == "4. Control Charts & Histograms":
+        st.title("Control Charts & Histograms")
+        
+        if active_p and active_p in df.columns:
+            param_series = pd.to_numeric(df[active_p], errors='coerce').dropna()
+            total_p4 = len(param_series)
+            
+            if total_p4 > 0:
+                mean_val = param_series.mean()
+                std_val = param_series.std() if total_p4 > 1 else 0.0
+                ucl = mean_val + 3 * std_val
+                lcl = mean_val - 3 * std_val
+                
+                low_15 = mean_val - 1.5 * std_val
+                high_15 = mean_val + 1.5 * std_val
+                cnt_low = int((param_series < low_15).sum())
+                cnt_mid = int(((param_series >= low_15) & (param_series <= high_15)).sum())
+                cnt_high = int((param_series > high_15).sum())
+                in_bound = int((param_series.between(lcl, ucl)).sum())
+                out_bound = total_p4 - in_bound
+                
+                m1, m2, m3, m4, m5 = st.columns(5)
+                m1.metric("Mean", f"{mean_val:.3f}")
+                m2.metric("Std Dev (sigma)", f"{std_val:.3f}")
+                m3.metric("UCL (+3sigma)", f"{ucl:.3f}")
+                m4.metric("LCL (-3sigma)", f"{lcl:.3f}")
+                m5.metric("Total Samples", f"{total_p4:,} pcs")
+                
+                st.markdown("---")
+                c_left, c_right = st.columns(2)
+                
+                with c_left:
+                    st.subheader(f"1. Control Chart: {active_p}")
+                    fig_cc = go.Figure()
+                    fig_cc.add_trace(go.Scatter(y=param_series, mode="markers", name="Value", marker=dict(color="#3498DB", size=7)))
+                    fig_cc.add_hline(y=mean_val, line_color="#2ECC71", annotation_text=f"Mean ({mean_val:.2f})")
+                    fig_cc.add_hline(y=ucl, line_dash="dash", line_color="#E74C3C", annotation_text=f"UCL ({ucl:.2f})")
+                    fig_cc.add_hline(y=lcl, line_dash="dash", line_color="#E74C3C", annotation_text=f"LCL ({lcl:.2f})")
+                    st.plotly_chart(apply_dark_theme(fig_cc), use_container_width=True)
+                    
+                    cc1, cc2 = st.columns(2)
+                    cc1.metric("Inside +/-3sigma Range", f"{in_bound:,} pcs", delta=f"{in_bound/total_p4*100:.1f}%", delta_color="off")
+                    cc2.metric("Outside +/-3sigma (Outlier)", f"{out_bound:,} pcs", delta=f"{out_bound/total_p4*100:.1f}%", delta_color="off")
+                    
+                with c_right:
+                    st.subheader(f"2. Histogram & Sigma Tiers: {active_p}")
+                    fig_hist = go.Figure()
+                    fig_hist.add_trace(go.Histogram(x=param_series, histnorm="probability density", name="Histogram", marker_color="#8E44AD", opacity=0.65))
+                    if std_val > 0:
+                        x_n = np.linspace(param_series.min() - std_val, param_series.max() + std_val, 200)
+                        fig_hist.add_trace(go.Scatter(x=x_n, y=norm.pdf(x_n, mean_val, std_val), mode="lines", name="Normal Fit", line=dict(color="#E74C3C", width=2)))
+                    st.plotly_chart(apply_dark_theme(fig_hist), use_container_width=True)
+                    
+                    hc1, hc2, hc3 = st.columns(3)
+                    hc1.metric("Low Tier (< -1.5sigma)", f"{cnt_low:,} pcs", delta=f"{cnt_low/total_p4*100:.1f}%", delta_color="off")
+                    hc2.metric("Core Tier (+/-1.5sigma)", f"{cnt_mid:,} pcs", delta=f"{cnt_mid/total_p4*100:.1f}%", delta_color="off")
+                    hc3.metric("High Tier (> +1.5sigma)", f"{cnt_high:,} pcs", delta=f"{cnt_high/total_p4*100:.1f}%", delta_color="off")
+        else:
+            st.warning("Please select a valid parameter.")
 
-            Plotly.newPlot('chart-trend', traces, { ...darkLayoutConfig, height: 380, xaxis: { title: 'Timestamp' }, yaxis: { title: param } }, { responsive: true });
-            document.getElementById('trend-count').innerText = `${validRows.length.toLocaleString()} pcs`;
-        }
+    elif active_cat == "5. Compare Station":
+        st.title("Compare Station Analysis")
+        if active_p and active_p in df.columns:
+            stn_col_used = col_stn if (col_stn and col_stn in df.columns) else cols[0]
+            fig_comp = px.box(df, x=stn_col_used, y=active_p, color=stn_col_used, points="all", title=f"Station Distribution — {active_p}")
+            st.plotly_chart(apply_dark_theme(fig_comp), use_container_width=True)
+            
+            st.subheader("Station Summary Statistics Table")
+            stn_summary = df.groupby(stn_col_used)[active_p].agg(
+                Count="count", Mean="mean", Std="std", Min="min", 
+                Q1=lambda x: x.quantile(0.25), Median="median", 
+                Q3=lambda x: x.quantile(0.75), Max="max"
+            ).reset_index()
+            st.dataframe(stn_summary.style.format({
+                "Mean": "{:.3f}", "Std": "{:.3f}", "Min": "{:.3f}", 
+                "Q1": "{:.3f}", "Median": "{:.3f}", "Q3": "{:.3f}", "Max": "{:.3f}"
+            }), use_container_width=True)
+        else:
+            st.warning("Please select a valid parameter.")
 
-        // --- VIEW 7 RENDERER ---
-        function renderPassFailComparison() {
-            const param = document.getElementById('param-pf').value;
-            if (!param) return;
+    elif active_cat == "6. Trend / Tendency Monitoring":
+        st.title("Trend / Tendency Monitoring")
+        if active_p and active_p in df.columns and col_ts in df.columns:
+            stn_col_used = col_stn if (col_stn and col_stn in df.columns) else None
+            fig_trend = px.line(df, x=col_ts, y=active_p, color=stn_col_used, markers=True, title=f"Trend for {active_p}")
+            st.plotly_chart(apply_dark_theme(fig_trend), use_container_width=True)
+            valid_p6 = df[active_p].notna().sum()
+            st.metric("Total Analyzed Samples for Trend", f"{valid_p6:,} pcs")
+        else:
+            st.warning("Please select a valid parameter and timestamp column.")
 
-            let passVals = [], failVals = [];
-            globalData.forEach(r => {
-                let v = parseFloat(r[param]);
-                if (!isNaN(v)) {
-                    if (r.__Pass_Fail_Group === 'PASSED') passVals.push(v);
-                    else failVals.push(v);
-                }
-            });
+    elif active_cat == "7. PASS vs FAIL Comparison":
+        st.title("PASS vs FAIL Unit Comparison")
+        if active_p and active_p in df.columns:
+            df_comp = df.copy()
+            df_comp[active_p] = pd.to_numeric(df_comp[active_p], errors='coerce')
+            df_comp = df_comp.dropna(subset=[active_p])
 
-            // Violin Plot
-            Plotly.newPlot('chart-pf-violin', [
-                { y: passVals, type: 'violin', name: 'PASSED', box: { visible: true }, points: 'all', marker: { color: '#2ECC71' } },
-                { y: failVals, type: 'violin', name: 'FAILED', box: { visible: true }, points: 'all', marker: { color: '#E74C3C' } }
-            ], { ...darkLayoutConfig, height: 320, showlegend: false }, { responsive: true });
+            pass_n = len(df_comp[df_comp["Pass_Fail_Group"] == "PASSED"])
+            fail_n = len(df_comp[df_comp["Pass_Fail_Group"] == "FAILED"])
 
-            // Histogram Overlay
-            Plotly.newPlot('chart-pf-hist', [
-                { x: passVals, type: 'histogram', histnorm: 'probability density', name: 'PASSED', marker: { color: '#2ECC71' }, opacity: 0.6 },
-                { x: failVals, type: 'histogram', histnorm: 'probability density', name: 'FAILED', marker: { color: '#E74C3C' }, opacity: 0.6 }
-            ], { ...darkLayoutConfig, height: 320, barmode: 'overlay' }, { responsive: true });
+            c1, c2 = st.columns(2)
+            with c1:
+                fig_box_pf = px.violin(df_comp, x="Pass_Fail_Group", y=active_p, color="Pass_Fail_Group", box=True, points="all", color_discrete_map={"PASSED": "#2ECC71", "FAILED": "#E74C3C"})
+                st.plotly_chart(apply_dark_theme(fig_box_pf), use_container_width=True)
+            with c2:
+                fig_hist_pf = px.histogram(df_comp, x=active_p, color="Pass_Fail_Group", barmode="overlay", histnorm="probability density", color_discrete_map={"PASSED": "#2ECC71", "FAILED": "#E74C3C"}, opacity=0.6)
+                st.plotly_chart(apply_dark_theme(fig_hist_pf), use_container_width=True)
 
-            document.getElementById('pf-breakdown-metric').innerText = `Pass: ${passVals.length.toLocaleString()} pcs | Fail: ${failVals.length.toLocaleString()} pcs`;
+            st.metric("PASSED vs FAILED Sample Breakdown", f"Pass: {pass_n:,} pcs | Fail: {fail_n:,} pcs")
 
-            // Statistical Comparison Table
-            let pfSummaryData = [
-                computeStatSummary('PASSED', passVals),
-                computeStatSummary('FAILED', failVals)
-            ].filter(Boolean);
-
-            renderTable('table-pf-summary', pfSummaryData);
-        }
-
-        // Helper Statistics Utilities
-        function quantile(arr, q) {
-            const pos = (arr.length - 1) * q;
-            const base = Math.floor(pos);
-            const rest = pos - base;
-            if (arr[base + 1] !== undefined) {
-                return arr[base] + rest * (arr[base + 1] - arr[base]);
-            } else {
-                return arr[base];
-            }
-        }
-
-        function computeStatSummary(groupName, vals) {
-            if (vals.length === 0) return null;
-            vals.sort((a,b) => a - b);
-            let count = vals.length;
-            let sum = vals.reduce((a,b) => a + b, 0);
-            let mean = sum / count;
-            let std = Math.sqrt(vals.reduce((a,b) => a + Math.pow(b - mean, 2), 0) / (count > 1 ? count - 1 : 1));
-            return {
-                'Pass_Fail_Group': groupName,
-                Count: count,
-                Mean: mean.toFixed(3),
-                Std: std.toFixed(3),
-                Min: vals[0].toFixed(3),
-                Q1: quantile(vals, 0.25).toFixed(3),
-                Median: quantile(vals, 0.50).toFixed(3),
-                Q3: quantile(vals, 0.75).toFixed(3),
-                Max: vals[vals.length - 1].toFixed(3)
-            };
-        }
-
-        function renderTable(tableId, data) {
-            const table = document.getElementById(tableId);
-            const thead = table.querySelector('thead');
-            const tbody = table.querySelector('tbody');
-
-            thead.innerHTML = '';
-            tbody.innerHTML = '';
-
-            if (data.length === 0) return;
-
-            let cols = Object.keys(data[0]);
-            let headerRow = document.createElement('tr');
-            cols.forEach(c => {
-                let th = document.createElement('th');
-                th.className = 'px-4 py-3 font-semibold';
-                th.innerText = c.replace(/_/g, ' ');
-                headerRow.appendChild(th);
-            });
-            thead.appendChild(headerRow);
-
-            data.forEach(row => {
-                let tr = document.createElement('tr');
-                tr.className = 'hover:bg-slate-800/50 transition';
-                cols.forEach(c => {
-                    let td = document.createElement('td');
-                    td.className = 'px-4 py-2.5 text-slate-300';
-                    td.innerText = row[c];
-                    tr.appendChild(td);
-                });
-                tbody.appendChild(tr);
-            });
-        }
-    </script>
-</body>
-</html>
+            st.subheader("Detailed Statistical Comparison Table")
+            pf_summary = df_comp.groupby("Pass_Fail_Group")[active_p].agg(
+                Count="count", Mean="mean", Std="std", Min="min", 
+                Q1=lambda x: x.quantile(0.25), Median="median", 
+                Q3=lambda x: x.quantile(0.75), Max="max"
+            ).reset_index()
+            st.dataframe(pf_summary.style.format({
+                "Mean": "{:.3f}", "Std": "{:.3f}", "Min": "{:.3f}", 
+                "Q1": "{:.3f}", "Median": "{:.3f}", "Q3": "{:.3f}", "Max": "{:.3f}"
+            }), use_container_width=True)
+        else:
+            st.warning("Please select a valid parameter.")
